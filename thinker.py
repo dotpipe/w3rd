@@ -1,393 +1,1009 @@
-# thinker.py
-
 import json
+import re
 import random
 import spacy
 from nltk.corpus import wordnet as wn
 
+try:
+    nlp=spacy.load("en_core_web_sm")
+except:
+    print("\nRun:\npython -m spacy download en_core_web_sm\n")
+    raise
 
-nlp = spacy.load("en_core_web_sm")
-
-
-IGNORE = {
-    "entity",
-    "physical entity",
-    "object",
-    "physical object",
-    "abstraction",
-    "whole",
-    "unit"
+STOP={
+"the","and","of","to",
+"in","for","with",
+"be","have","do"
 }
 
+def clean(text):
+    text=text.lower()
+    text=text.replace("'s","")
+    text=re.sub(r"\s+"," ",text)
+    return text
 
-def choose_synset(
-    lemma,
-    pos=None
-):
+def words(s):
+    return re.findall(r"[a-z']+",s)
 
-    syns = wn.synsets(
-        lemma
-    )
+def repair(word,neighbors=None,max_dist=3):
 
-    if not syns:
-        return None
+    from nltk.corpus import wordnet as wn
 
-    best = None
-    depth = -1
+    if neighbors is None:
+        neighbors=[]
 
-    for s in syns:
+    word=word.lower()
 
-        try:
+    if wn.synsets(word):
+        return [word]
 
-            d = max(
+    def lev(a,b):
 
-                len(p)
+        m=len(a)
+        n=len(b)
 
-                for p
+        dp=[
+            [0]*(n+1)
 
-                in s.hypernym_paths()
-
+            for _ in range(
+                m+1
             )
+        ]
 
-        except:
+        for i in range(
+            m+1
+        ):
+            dp[i][0]=i
 
-            d = 0
+        for j in range(
+            n+1
+        ):
+            dp[0][j]=j
 
+        for i in range(
+            1,
+            m+1
+        ):
 
-        if d > depth:
+            for j in range(
+                1,
+                n+1
+            ):
 
-            best = s
-            depth = d
+                cost=(
+                    0
+                    if
+                    a[i-1]
+                    ==
+                    b[j-1]
+                    else
+                    1
+                )
 
-    return best
+                dp[i][j]=min(
 
+                    dp[
+                        i-1
+                    ][j]+1,
 
+                    dp[
+                        i
+                    ][j-1]+1,
 
-def semantic_path(
-    lemma
-):
+                    dp[
+                        i-1
+                    ][
+                        j-1
+                    ]+cost
 
-    s = choose_synset(
-        lemma
-    )
+                )
 
-    if not s:
+        return dp[m][n]
 
-        return [lemma]
+    def ordered_overlap(a,b):
 
+        i=0
+        score=0
 
-    try:
+        for c in b:
 
-        p = max(
+            while (
 
-            s.hypernym_paths(),
+                i
+                <
+                len(a)
 
-            key=len
+            ):
 
-        )
+                if a[i]==c:
 
-    except:
+                    score+=1
+                    i+=1
+                    break
 
-        return [lemma]
+                i+=1
 
+        return score
 
-    out = []
+    candidates=[]
 
-    for n in p:
+    first=word[:2]
 
-        for l in n.lemma_names():
+    for syn in wn.all_synsets():
 
-            l = (
+        for lemma in syn.lemma_names():
 
-                l
+            lemma=(
 
+                lemma
                 .replace(
                     "_",
                     " "
                 )
-
                 .lower()
 
             )
 
-            if l not in out:
+            if (
+                len(
+                    lemma
+                )
+                <
+                2
+            ):
+                continue
 
-                out.append(
-                    l
+            # preserve opening
+
+            if (
+
+                lemma[:2]
+
+                !=
+
+                first
+
+            ):
+
+                continue
+
+            d=lev(
+                word,
+                lemma
+            )
+
+            if d>max_dist:
+                continue
+
+            score=0
+
+            # fewer edits
+
+            score+=(
+                20
+                -
+                d*5
+            )
+
+            # preserve order
+
+            score+=(
+                ordered_overlap(
+                    word,
+                    lemma
+                )
+                *
+                3
+            )
+
+            # longer match
+
+            score+=(
+                min(
+
+                    len(word),
+
+                    len(lemma)
+
                 )
 
-    return out
+            )
 
+            # semantic depth
 
+            try:
 
-def center(
-    paths
-):
+                score+=(
+                    len(
+                        syn.hypernym_paths()
+                    )
+                    *2
+                )
 
-    merged = []
+            except:
 
-    for p in paths:
+                pass
 
-        merged.extend(
-            p
-        )
+            # context fit
 
+            for n in neighbors:
 
-    merged = list(
+                if (
+                    n
+                    in
+                    syn.definition()
+                ):
 
-        dict.fromkeys(
-            merged
-        )
+                    score+=10
+
+            candidates.append(
+
+                (
+
+                    score,
+
+                    lemma
+
+                )
+
+            )
+
+    candidates.sort(
+
+        reverse=True
 
     )
 
+    if candidates:
 
-    for x in reversed(
-        merged
+        best=candidates[
+            :3
+        ]
+
+        return [
+
+            best[0][1]
+
+        ]
+
+    # fallback split
+
+    for i in range(
+        2,
+        len(word)-1
     ):
 
-        if x not in IGNORE:
+        left=word[:i]
+        right=word[i:]
 
-            return x
+        if (
+            wn.synsets(left)
+            and
+            wn.synsets(right)
+        ):
 
+            return [
 
-    if merged:
+                left,
 
-        return merged[-1]
+                right
 
-    return None
+            ]
 
+    return [word]
 
+def inquire(doc):
 
-def think(
-    text
-):
-
-    doc = nlp(
-        text
-    )
-
-
-    state = {
-
-        "noun":[],
-
-        "verb":[],
-
-        "property":[],
-
-        "relation":[]
-
-    }
-
-
-    frames = []
-
+    roots=[]
 
     for t in doc:
 
         if (
-
             t.is_stop
-
             or
-
-            t.is_punct
-
+            not t.lemma_
         ):
-
             continue
 
+        roots.append({
 
-        lemma = (
+            "word":
+                t.text,
 
-            t.lemma_
+            "lemma":
+                t.lemma_,
 
-            .lower()
+            "pos":
+                t.pos_
 
-        )
+        })
 
-
-        path = semantic_path(
-            lemma
-        )
-
-
-        frames.append(
-
-            {
-
-                "word":
-
-                    t.text,
-
-                "lemma":
-
-                    lemma,
-
-                "path":
-
-                    path,
-
-                "center":
-
-                    path[-1]
-
-            }
-
-        )
+    return roots
 
 
-        if t.pos_ in {
+def topic(lemma,pos):
 
-            "NOUN",
+    MAP={
+        "NOUN":wn.NOUN,
+        "PROPN":wn.NOUN,
+        "VERB":wn.VERB,
+        "ADJ":wn.ADJ
+    }
 
-            "PROPN"
-
-        }:
-
-            state[
-                "noun"
-            ].append(
-                lemma
-            )
-
-
-        elif t.pos_ == "VERB":
-
-            state[
-                "verb"
-            ].append(
-                lemma
-            )
-
-
-        elif t.pos_ in {
-
-            "ADJ",
-
-            "ADV"
-
-        }:
-
-            state[
-                "property"
-            ].append(
-                lemma
-            )
-
-
-        else:
-
-            state[
-                "relation"
-            ].append(
-                lemma
-            )
-
-
-    c = center(
-
-        [
-
-            x["path"]
-
-            for x
-
-            in frames
-
-        ]
-
+    syns=wn.synsets(
+        lemma,
+        pos=MAP.get(pos)
     )
 
+    if not syns:
+        return []
 
-    openings = [
+    syn=max(
 
-        "If I move away from the wording and stay with the subject",
+        syns[:5],
 
-        "If I stop repeating the sentence and keep the shape of it",
-
-        "If I loosen the wording but keep the object in sight",
-
-        "If I follow what the sentence points toward"
-
-    ]
-
-
-    middles = [
-
-        "the center begins around",
-
-        "the subject gathers around",
-
-        "the thought seems to collect around",
-
-        "the meaning starts to orbit"
-
-    ]
-
-
-    closings = [
-
-        "I would speak near that instead of defining it.",
-
-        "That feels closer to the thing than saying it directly.",
-
-        "I would rather stay near that than repeat the words.",
-
-        "That seems to explain itself if left there."
-
-    ]
-
-
-    reply = (
-
-        random.choice(
-            openings
-        )
-
-        +
-
-        " "
-
-        +
-
-        random.choice(
-            middles
-        )
-
-        +
-
-        " "
-
-        +
-
-        str(
-            c
-        )
-
-        +
-
-        ". "
-
-        +
-
-        random.choice(
-            closings
+        key=lambda x:
+        len(
+            x.hypernym_paths()
         )
 
     )
 
+    out=[]
 
-    if c:
+    for p in syn.hypernym_paths():
 
-        reply += (
+        for n in reversed(
+            p
+        ):
 
-            " The nearest definition still lands at "
+            out.extend(
+
+                n.lemma_names()
+
+            )
+
+    return [
+
+        x
+        .replace(
+            "_",
+            " "
+        )
+
+        for x
+
+        in out
+
+    ]
+
+
+def speak(
+    roots,
+    topics
+):
+
+    if not topics:
+
+        return (
+            "I couldn't find a stable topic yet."
+        )
+
+    center=[]
+
+    for t in topics:
+
+        for x in t:
+
+            if x not in center:
+
+                center.append(
+                    x
+                )
+
+    center=center[:12]
+
+    subject=center[-1]
+
+    support=center[-5:-1]
+
+    text=[]
+
+    text.append(
+
+        "If I step away from the wording and stay with the inquiry,"
+
+    )
+
+    text.append(
+
+        "it starts less with the sentence and more with "
+
+        +
+
+        subject
+
+        +
+
+        "."
+
+    )
+
+    if support:
+
+        text.append(
+
+            "That opens into "
 
             +
 
-            c
+            ", ".join(
+                support
+            )
+
+            +
+
+            "."
+
+        )
+
+    text.append(
+
+        "So I would talk about that area rather than answer literally."
+
+    )
+
+    return " ".join(
+        text
+    )
+
+def semantic(word,pos):
+
+    MAP={
+    "NOUN":wn.NOUN,
+    "PROPN":wn.NOUN,
+    "VERB":wn.VERB,
+    "ADJ":wn.ADJ,
+    "ADV":wn.ADV
+    }
+
+    syns=wn.synsets(
+        word,
+        pos=MAP.get(pos)
+    )
+
+    if not syns:
+        return []
+
+    syn=max(
+        syns[:5],
+        key=lambda s:
+        len(
+            s.hypernym_paths()
+        )
+    )
+
+    out=[]
+
+    try:
+
+        for path in syn.hypernym_paths()[:1]:
+
+            for node in path[-6:]:
+
+                out.extend(
+                    node
+                    .lemma_names()
+                )
+
+    except:
+        pass
+
+    return [
+
+        x
+        .replace(
+            "_",
+            " "
+        )
+        .lower()
+
+        for x
+
+        in out
+
+        if (
+            x.lower()
+            not in STOP
+        )
+
+    ]
+
+def speak(state,meaning):
+
+    import random
+
+    if not meaning:
+        return (
+            "I followed pieces of that, but the center of it stayed out of reach."
+        )
+
+    noun=state["noun"]
+    verb=state["verb"]
+    prop=state["property"]
+    rel=state["relation"]
+
+    core=meaning[0]
+
+    support=[]
+
+    for x in meaning[1:]:
+
+        if x!=core:
+
+            support.append(
+                x
+            )
+
+    support=support[:6]
+
+    subject=(
+        noun[0]
+        if noun
+        else core
+    )
+
+    action=(
+        verb[0]
+        if verb
+        else "be"
+    )
+
+    mood=(
+        prop[0]
+        if prop
+        else None
+    )
+
+    openers=[
+
+        f"When I look at what you said, it doesn't seem to be only about {subject}.",
+
+        f"The way that lands to me is less about the words and more about {core}.",
+
+        f"There seems to be an idea underneath the sentence rather than inside it.",
+
+        f"What stands out first is {subject}, but that doesn't seem to be the whole thing."
+
+    ]
+
+    middle=[]
+
+    if support:
+
+        middle.append(
+
+            "It starts to collect around "
+
+            +
+
+            ", ".join(
+                support[:3]
+            )
+
+            +
+
+            "."
+
+        )
+
+    if mood:
+
+        middle.append(
+
+            f"It carries a feeling of {mood}, even if that isn't directly what was said."
+
+        )
+
+    if action!="be":
+
+        middle.append(
+
+            f"It feels like the sentence wants to move toward {action} rather than stay still."
+
+        )
+
+    endings=[
+
+        f"So I would read it as pointing toward {core}.",
+
+        f"That makes me think the center of it is probably {core}.",
+
+        f"I end up reading the meaning as {core}, even if the wording changes.",
+
+        f"The shape of the thought seems to settle near {core}."
+
+    ]
+
+    paragraph=[]
+
+    paragraph.append(
+        random.choice(
+            openers
+        )
+    )
+
+    paragraph.extend(
+        middle
+    )
+
+    paragraph.append(
+
+        random.choice(
+            endings
+        )
+
+    )
+
+    return " ".join(
+        paragraph
+    )
+
+def respond(text,max_passes=3):
+
+    import re
+    import random
+
+    text=clean(text)
+
+    def detect(text):
+
+        lower=text.lower()
+
+        if lower.startswith(
+            "what is "
+        ):
+
+            return (
+
+                "define",
+
+                lower[
+                    8:
+                ]
+
+            )
+
+        m=re.match(
+
+            r"write a sentence about (.+)",
+
+            lower
+
+        )
+
+        if m:
+
+            return (
+
+                "sentence",
+
+                m.group(
+                    1
+                )
+
+            )
+
+        m=re.match(
+
+            r"write a paragraph about (.+)",
+
+            lower
+
+        )
+
+        if m:
+
+            return (
+
+                "paragraph",
+
+                m.group(
+                    1
+                )
+
+            )
+
+        return (
+
+            "inquiry",
+
+            text
+
+        )
+
+
+
+    def roots(topic):
+
+        doc=nlp(topic)
+
+        out=[]
+
+        for t in doc:
+
+            if (
+                t.is_stop
+                or
+                not t.lemma_
+            ):
+
+                continue
+
+            out.append({
+
+                "lemma":
+                    t.lemma_,
+
+                "pos":
+                    t.pos_
+
+            })
+
+        return out
+
+
+
+    def expand(word,pos):
+
+        MAP={
+
+            "NOUN":
+                wn.NOUN,
+
+            "PROPN":
+                wn.NOUN,
+
+            "VERB":
+                wn.VERB,
+
+            "ADJ":
+                wn.ADJ,
+
+            "ADV":
+                wn.ADV
+
+        }
+
+        syns=wn.synsets(
+
+            word,
+
+            pos=MAP.get(
+                pos
+            )
+
+        )
+
+        if not syns:
+
+            return []
+
+        syn=max(
+
+            syns[:8],
+
+            key=lambda s:
+
+                sum(
+
+                    len(p)
+
+                    for p
+
+                    in
+
+                    s.hypernym_paths()
+
+                )
+
+        )
+
+        result=[]
+
+        seen=set()
+
+        for p in syn.hypernym_paths():
+
+            for n in reversed(
+                p
+            ):
+
+                for l in (
+
+                    n
+                    .lemma_names()
+
+                ):
+
+                    l=(
+
+                        l
+                        .replace(
+                            "_",
+                            " "
+                        )
+
+                    )
+
+                    if l in seen:
+                        continue
+
+                    seen.add(
+                        l
+                    )
+
+                    result.append(
+                        l
+                    )
+
+        return result
+
+
+
+    def gather(topic):
+
+        field=[]
+
+        for r in roots(
+            topic
+        ):
+
+            field.extend(
+
+                expand(
+
+                    r[
+                        "lemma"
+                    ],
+
+                    r[
+                        "pos"
+                    ]
+
+                )
+
+            )
+
+        out=[]
+
+        for x in field:
+
+            if x not in out:
+
+                out.append(
+                    x
+                )
+
+        return out
+
+
+
+    def define(topic):
+
+        field=gather(
+            topic
+        )
+
+        center=(
+
+            field[-1]
+
+            if field
+
+            else topic
+
+        )
+
+        detail=(
+
+            field[:6]
+
+        )
+
+        literal=(
+
+            f"{topic.capitalize()} is connected to "
+
+            +
+
+            ", ".join(
+                detail[:3]
+            )
+
+            +
+
+            "."
+
+        )
+
+        meta=(
+
+            f"If the word is allowed to move upward into its larger shape, it begins to behave less like a fixed object and more like {center}."
+
+        )
+
+        life=(
+
+            f"You see it when {topic} appears in ordinary experience and starts gathering "
+
+            +
+
+            ", ".join(
+                detail[3:6]
+            )
+
+            +
+
+            " around itself."
+
+        )
+
+        return (
+
+            literal
+
+            +
+
+            "\n\n"
+
+            +
+
+            meta
+
+            +
+
+            "\n\n"
+
+            +
+
+            life
+
+        )
+
+
+
+    def sentence(topic):
+
+        field=gather(
+            topic
+        )
+
+        if len(
+            field
+        )<4:
+
+            return (
+
+                f"{topic.capitalize()} reveals more than it first appears."
+
+            )
+
+        return (
+
+            f"{topic.capitalize()} stood where "
+
+            +
+
+            field[1]
+
+            +
+
+            " became "
+
+            +
+
+            field[2]
 
             +
 
@@ -396,72 +1012,126 @@ def think(
         )
 
 
-    return {
 
-        "mode":
+    def paragraph(topic):
 
-            "inquiry",
-
-        "topic":
-
-            text,
-
-        "thinking_state":
-
-            state,
-
-        "frames":
-
-            frames[:8],
-
-        "reply":
-
-            reply
-
-    }
-
-
-
-def main():
-
-    while True:
-
-        s = input(
-            "\n>>> "
+        field=gather(
+            topic
         )
 
+        center=(
 
-        if (
+            field[-1]
 
-            s
+            if field
 
-            .lower()
+            else topic
 
-            ==
+        )
 
-            "quit"
+        pieces=[]
 
-        ):
+        pieces.append(
 
-            break
+            f"{topic.capitalize()} is usually treated as itself, but it opens into {center} when examined."
 
+        )
 
-        print(
+        if field:
 
-            json.dumps(
+            pieces.append(
 
-                think(
-                    s
-                ),
+                "It gathers meaning through "
 
-                indent=2
+                +
 
+                ", ".join(
+                    field[
+                        :5
+                    ]
+                )
+
+                +
+
+                "."
+
+            )
+
+        pieces.append(
+
+            "As the idea becomes more specific and then broad again, the subject starts explaining itself through neighboring concepts."
+
+        )
+
+        pieces.append(
+
+            f"In practice, {topic} becomes visible when language stops naming it and starts demonstrating it."
+
+        )
+
+        return (
+
+            " ".join(
+                pieces
             )
 
         )
 
 
 
-if __name__=="__main__":
+    mode,topic=detect(
+        text
+    )
 
-    main()
+    if mode=="define":
+
+        reply=define(
+            topic
+        )
+
+    elif mode=="sentence":
+
+        reply=sentence(
+            topic
+        )
+
+    elif mode=="paragraph":
+
+        reply=paragraph(
+            topic
+        )
+
+    else:
+
+        reply=paragraph(
+            topic
+        )
+
+    return {
+
+        "mode":
+            mode,
+
+        "topic":
+            topic,
+
+        "reply":
+            reply
+
+    }
+
+while True:
+
+    s=input(
+        "\n>>> "
+    )
+
+    if s=="quit":
+        break
+
+    print(
+        json.dumps(
+            respond(s),
+            indent=2
+        )
+    )
